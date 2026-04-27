@@ -1,0 +1,140 @@
+version: '3.8'
+
+services:
+  # ── Databases ──────────────────────────────────────────────────────────────
+  mongo-users:
+    image: mongo:7
+    container_name: mongo-users
+    volumes:
+      - mongo-users-data:/data/db
+    networks:
+      - recruitment-network
+    restart: unless-stopped
+
+  mongo-jobs:
+    image: mongo:7
+    container_name: mongo-jobs
+    volumes:
+      - mongo-jobs-data:/data/db
+    networks:
+      - recruitment-network
+    restart: unless-stopped
+
+  mongo-applications:
+    image: mongo:7
+    container_name: mongo-applications
+    volumes:
+      - mongo-applications-data:/data/db
+    networks:
+      - recruitment-network
+    restart: unless-stopped
+
+  # ── Microservices ──────────────────────────────────────────────────────────
+  user-service:
+    build: ./user-service
+    container_name: user-service
+    environment:
+      MONGO_URI: mongodb://mongo-users:27017/users-db
+      JWT_SECRET: ${JWT_SECRET:-recruitment_jwt_secret_key_2024}
+      PORT: 3001
+    depends_on:
+      - mongo-users
+    networks:
+      - recruitment-network
+    restart: unless-stopped
+
+  job-service:
+    build: ./job-service
+    container_name: job-service
+    environment:
+      MONGO_URI: mongodb://mongo-jobs:27017/jobs-db
+      JWT_SECRET: ${JWT_SECRET:-recruitment_jwt_secret_key_2024}
+      PORT: 3002
+    depends_on:
+      - mongo-jobs
+    networks:
+      - recruitment-network
+    restart: unless-stopped
+
+  application-service:
+    build: ./application-service
+    container_name: application-service
+    environment:
+      MONGO_URI: mongodb://mongo-applications:27017/applications-db
+      JWT_SECRET: ${JWT_SECRET:-recruitment_jwt_secret_key_2024}
+      NOTIFICATION_SERVICE_URL: http://notification-service:3004
+      JOB_SERVICE_URL: http://job-service:3002
+      PORT: 3003
+    depends_on:
+      - mongo-applications
+      - notification-service
+      - job-service
+    networks:
+      - recruitment-network
+    restart: unless-stopped
+
+  notification-service:
+    build: ./notification-service
+    container_name: notification-service
+    environment:
+      PORT: 3004
+      EMAIL_HOST: ${EMAIL_HOST:-smtp.ethereal.email}
+      EMAIL_PORT: ${EMAIL_PORT:-587}
+      EMAIL_USER: ${EMAIL_USER:-}
+      EMAIL_PASS: ${EMAIL_PASS:-}
+    networks:
+      - recruitment-network
+    restart: unless-stopped
+
+  analytics-service:
+    build: ./analytics-service
+    container_name: analytics-service
+    environment:
+      USER_SERVICE_URL: http://user-service:3001
+      JOB_SERVICE_URL: http://job-service:3002
+      APPLICATION_SERVICE_URL: http://application-service:3003
+      PORT: 3005
+    depends_on:
+      - user-service
+      - job-service
+      - application-service
+    networks:
+      - recruitment-network
+    restart: unless-stopped
+
+  # ── API Gateway ────────────────────────────────────────────────────────────
+  gateway:
+    build: ./gateway
+    container_name: gateway
+    ports:
+      - "8080:80"
+    depends_on:
+      - user-service
+      - job-service
+      - application-service
+      - notification-service
+      - analytics-service
+    networks:
+      - recruitment-network
+    restart: unless-stopped
+
+  # ── Frontend ───────────────────────────────────────────────────────────────
+  frontend:
+    build: ./frontend
+    container_name: frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - gateway
+    networks:
+      - recruitment-network
+    restart: unless-stopped
+
+networks:
+  recruitment-network:
+    driver: bridge
+
+volumes:
+  mongo-users-data:
+  mongo-jobs-data:
+  mongo-applications-data:
